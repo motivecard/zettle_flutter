@@ -2,10 +2,10 @@ import Flutter
 import UIKit
 import iZettleSDK
 
-public class SwiftZettlePlugin: NSObject, FlutterPlugin {
+public class ZettlePlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "zettle", binaryMessenger: registrar.messenger())
-    let instance = SwiftZettlePlugin()
+    let instance = ZettlePlugin()
       registrar.addMethodCallDelegate(instance, channel: channel)
       registrar.addApplicationDelegate(instance)
   }

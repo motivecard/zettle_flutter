@@ -27,3 +27,6 @@
 .dart_tool/
 .packages
 build/
+
+# SwiftPM build products of the iOS plugin package
+ios/zettle/.build/

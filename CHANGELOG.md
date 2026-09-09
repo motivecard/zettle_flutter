@@ -1,3 +1,13 @@
+## 0.5.0
+
+* Zettle SDK iOS 4.25.1 → 4.70.4 y Android 2.29.2 → 2.52.1 (sin cambios de API en el plugin).
+* Android: guardia de AGP 9 (Estrategia 2 de built-in Kotlin); `minSdk` 23; `kotlin.compilerOptions` en vez de `kotlinOptions`.
+* iOS: plugin en Swift puro con layout dual (`ios/zettle/Package.swift` + podspec) para Swift Package Manager; se elimina el shim Objective-C.
+
+## 0.4.0
+
+* Android: build.gradle modernizado para AGP 8.13 / KGP 2.3 / JDK 17.
+
 ## 0.3.0
 
 * SDK update
