@@ -14,7 +14,9 @@ let package = Package(
   dependencies: [
     // Misma versión que `s.dependency 'iZettleSDK'` en zettle.podspec: los dos
     // caminos (SPM y CocoaPods) deben empaquetar el mismo binario de pagos.
-    .package(url: "https://github.com/iZettle/sdk-ios", exact: "4.70.4")
+    // Tope: la última versión publicada en CocoaPods trunk (4.61.0); Zettle no
+    // publicó 4.61.1 ni 4.70.x como pods, solo como tags de GitHub.
+    .package(url: "https://github.com/iZettle/sdk-ios", exact: "4.61.0")
   ],
   targets: [
     .target(

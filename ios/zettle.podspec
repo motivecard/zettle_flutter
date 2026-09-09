@@ -16,7 +16,7 @@ Flutter wrapper for the Zettle POS SDK: card reader payments, refunds and settin
   s.source_files     = 'zettle/Sources/zettle/**/*.swift'
   s.dependency 'Flutter'
   # Misma versión que `exact:` en zettle/Package.swift.
-  s.dependency 'iZettleSDK', '4.70.4'
+  s.dependency 'iZettleSDK', '4.61.0'
   s.platform         = :ios, '15.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.swift_version    = '5.0'
