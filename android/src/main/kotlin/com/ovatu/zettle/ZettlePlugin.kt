@@ -463,7 +463,7 @@ class ZettlePlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
   }
 
   private fun sendResult(status: Boolean, message: Map<String, Any?>) {
-    val dispatch = {
+    val dispatch: () -> Unit = {
       val operation = pendingOperation
       if (operation != null) {
         pendingOperation = null
