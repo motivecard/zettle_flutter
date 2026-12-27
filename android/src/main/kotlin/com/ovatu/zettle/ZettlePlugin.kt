@@ -3,7 +3,8 @@ package com.ovatu.zettle
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
@@ -13,13 +14,12 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.zettle.sdk.ZettleSDK
 import com.zettle.sdk.ZettleSDKLifecycle
 import com.zettle.sdk.config
-// Import the CardReaderFeature from the correct package
-import com.zettle.sdk.feature.cardreader.ui.CardReaderFeature
 import com.zettle.sdk.feature.cardreader.payment.PayPalReaderTippingStyle
 import com.zettle.sdk.feature.cardreader.payment.TippingConfiguration
 import com.zettle.sdk.feature.cardreader.payment.TransactionReference
 import com.zettle.sdk.feature.cardreader.payment.ZettleReaderTippingStyle
 import com.zettle.sdk.feature.cardreader.ui.CardReaderAction
+import com.zettle.sdk.feature.cardreader.ui.CardReaderFeature
 import com.zettle.sdk.feature.cardreader.ui.payment.CardPaymentResult
 import com.zettle.sdk.feature.cardreader.ui.refunds.RefundResult
 import com.zettle.sdk.features.charge
@@ -35,28 +35,27 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
-import java.util.*
-import kotlin.math.abs
+import java.util.UUID
+import kotlin.math.roundToLong
 
 /** ZettlePlugin */
-class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
+class ZettlePlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
   private val tag = "_ZettlePlugin"
+  private val mainHandler = Handler(Looper.getMainLooper())
 
-  // The MethodChannel that will handle communication between Flutter and native Android
-  private lateinit var channel : MethodChannel
+  private lateinit var channel: MethodChannel
   private lateinit var context: Context
-  private lateinit var activity: ComponentActivity
+  private var activity: ComponentActivity? = null
 
-  // Activity result launchers
-  private lateinit var paymentLauncher: ActivityResultLauncher<Intent>
-  private lateinit var refundLauncher: ActivityResultLauncher<Intent>
-  private lateinit var settingsLauncher: ActivityResultLauncher<Intent>
-  private lateinit var tippingSettingsLauncher: ActivityResultLauncher<Intent>
+  private var paymentLauncher: ActivityResultLauncher<Intent>? = null
+  private var refundLauncher: ActivityResultLauncher<Intent>? = null
+  private var settingsLauncher: ActivityResultLauncher<Intent>? = null
+  private var tippingSettingsLauncher: ActivityResultLauncher<Intent>? = null
 
   private data class PendingOperation(val result: Result, val methodName: String)
 
-  // Pending method results
   private var pendingOperation: PendingOperation? = null
+  private var lifecycleObserverRegistered = false
 
   override fun onAttachedToEngine(@NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
     Log.d(tag, "onAttachedToEngine")
@@ -68,69 +67,84 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
     Log.d(tag, "onDetachedFromEngine")
     channel.setMethodCallHandler(null)
+    pendingOperation = null
   }
 
   override fun onAttachedToActivity(binding: ActivityPluginBinding) {
     Log.d(tag, "onAttachedToActivity")
-    activity = binding.activity as ComponentActivity
-
-    // Register activity result launchers
-    registerActivityResultLaunchers()
+    val host = binding.activity as? ComponentActivity ?: return
+    activity = host
+    registerActivityResultLaunchers(host)
   }
 
-  private fun registerActivityResultLaunchers() {
-    paymentLauncher = activity.registerForActivityResult(
+  private fun registerActivityResultLaunchers(host: ComponentActivity) {
+    val registry = host.activityResultRegistry
+
+    paymentLauncher = registry.register(
+      "zettle_payment",
       ActivityResultContracts.StartActivityForResult()
     ) { activityResult ->
       if (activityResult.resultCode != Activity.RESULT_OK || activityResult.data == null) {
         sendResult(false, mapOf("status" to "canceled"))
-        return@registerForActivityResult
+        return@register
       }
-
-      val result = activityResult.data?.zettleResult()
-      handlePaymentResult(result)
+      handlePaymentResult(activityResult.data?.zettleResult())
     }
 
-    refundLauncher = activity.registerForActivityResult(
+    refundLauncher = registry.register(
+      "zettle_refund",
       ActivityResultContracts.StartActivityForResult()
     ) { activityResult ->
       if (activityResult.resultCode != Activity.RESULT_OK || activityResult.data == null) {
         sendResult(false, mapOf("status" to "canceled"))
-        return@registerForActivityResult
+        return@register
       }
-
-      val result = activityResult.data?.zettleResult()
-      handleRefundResult(result)
+      handleRefundResult(activityResult.data?.zettleResult())
     }
 
-    settingsLauncher = activity.registerForActivityResult(
+    settingsLauncher = registry.register(
+      "zettle_settings",
       ActivityResultContracts.StartActivityForResult()
     ) { _ ->
-      // Settings don't return specific results, just report success
       sendResult(true, mapOf("status" to "completed"))
     }
 
-    tippingSettingsLauncher = activity.registerForActivityResult(
+    tippingSettingsLauncher = registry.register(
+      "zettle_tipping_settings",
       ActivityResultContracts.StartActivityForResult()
     ) { _ ->
-      // Settings don't return specific results, just report success
       sendResult(true, mapOf("status" to "completed"))
     }
+  }
+
+  private fun unregisterLaunchers() {
+    paymentLauncher?.unregister()
+    refundLauncher?.unregister()
+    settingsLauncher?.unregister()
+    tippingSettingsLauncher?.unregister()
+    paymentLauncher = null
+    refundLauncher = null
+    settingsLauncher = null
+    tippingSettingsLauncher = null
   }
 
   override fun onDetachedFromActivityForConfigChanges() {
     Log.d(tag, "onDetachedFromActivityForConfigChanges")
+    unregisterLaunchers()
+    activity = null
   }
 
   override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
     Log.d(tag, "onReattachedToActivityForConfigChanges")
-    activity = binding.activity as ComponentActivity
-    registerActivityResultLaunchers()
+    val host = binding.activity as? ComponentActivity ?: return
+    activity = host
+    registerActivityResultLaunchers(host)
   }
 
   override fun onDetachedFromActivity() {
     Log.d(tag, "onDetachedFromActivity")
-    // Stop the SDK when detached from activity
+    unregisterLaunchers()
+    activity = null
     try {
       ZettleSDK.instance?.stop()
     } catch (e: Exception) {
@@ -141,18 +155,57 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
   override fun onMethodCall(@NonNull call: MethodCall, @NonNull result: Result) {
     Log.d(tag, "onMethodCall: ${call.method}")
 
-    // Store the pending operation for async operations
-    pendingOperation = PendingOperation(result, call.method)
-
     when (call.method) {
-      "init" -> init(call.arguments as Map<*, *>, result)
-      "requestPayment" -> requestPayment(call.arguments as Map<*, *>)
-      "requestRefund" -> requestRefund(call.arguments as Map<*, *>)
-      "showSettings" -> showSettings()
-      "showTippingSettings" -> showTippingSettings()
-      "retrieveTransaction" -> retrieveTransaction(call.arguments as Map<*, *>)
+      "init" -> {
+        val args = call.arguments as? Map<*, *>
+        if (args == null) {
+          result.success(mapOf(
+            "status" to false,
+            "message" to mapOf("initialized" to false, "errors" to "Missing init arguments"),
+            "methodName" to "init"
+          ))
+          return
+        }
+        init(args, result)
+      }
+      "requestPayment" -> startAsync(call.method, result) {
+        val args = call.arguments as? Map<*, *> ?: return@startAsync failArgs()
+        requestPayment(args)
+      }
+      "requestRefund" -> startAsync(call.method, result) {
+        val args = call.arguments as? Map<*, *> ?: return@startAsync failArgs()
+        requestRefund(args)
+      }
+      "showSettings" -> startAsync(call.method, result) { showSettings() }
+      "showTippingSettings" -> startAsync(call.method, result) { showTippingSettings() }
+      "retrieveTransaction" -> startAsync(call.method, result) {
+        val args = call.arguments as? Map<*, *> ?: return@startAsync failArgs()
+        retrieveTransaction(args)
+      }
       else -> result.notImplemented()
     }
+  }
+
+  private inline fun startAsync(methodName: String, result: Result, block: () -> Unit) {
+    if (pendingOperation != null) {
+      result.success(mapOf(
+        "status" to false,
+        "message" to mapOf("status" to "failed", "errors" to "Another Zettle operation is already in progress"),
+        "methodName" to methodName
+      ))
+      return
+    }
+    pendingOperation = PendingOperation(result, methodName)
+    try {
+      block()
+    } catch (e: Exception) {
+      Log.e(tag, "Error starting $methodName", e)
+      sendResult(false, mapOf("status" to "failed", "errors" to e.message))
+    }
+  }
+
+  private fun failArgs() {
+    sendResult(false, mapOf("status" to "failed", "errors" to "Invalid arguments"))
   }
 
   private fun init(@NonNull args: Map<*, *>, result: Result) {
@@ -161,7 +214,6 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
       val redirectUrl = args["redirect"] as String
       val isDevMode = args["devMode"] as? Boolean ?: false
 
-      // Create the SDK configuration
       val config = config(context) {
         this.isDevMode = isDevMode
         auth {
@@ -171,17 +223,16 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
         logging {
           allowWhileRoaming = false
         }
-        // Add the features
         addFeature(CardReaderFeature)
       }
 
-      // Configure the SDK
       ZettleSDK.configure(config)
 
-      // Add lifecycle observer
-      ProcessLifecycleOwner.get().lifecycle.addObserver(ZettleSDKLifecycle())
+      if (!lifecycleObserverRegistered) {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(ZettleSDKLifecycle())
+        lifecycleObserverRegistered = true
+      }
 
-      // Return success immediately since init is synchronous
       result.success(mapOf(
         "status" to true,
         "message" to mapOf("initialized" to true),
@@ -197,18 +248,29 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
     }
   }
 
+  private fun toMinorUnits(raw: Any?): Long {
+    val value = (raw as Number).toDouble()
+    return (value * 100.0).roundToLong()
+  }
+
   private fun requestPayment(@NonNull args: Map<*, *>) {
     Log.d(tag, "requestPayment: $args")
+    val host = activity ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "No active activity"))
+      return
+    }
+    val launcher = paymentLauncher ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "Payment launcher unavailable"))
+      return
+    }
 
     val internalUniqueTraceId = args["reference"] as String
-    val reference = TransactionReference.Builder(internalUniqueTraceId)
-      .build()
+    val reference = TransactionReference.Builder(internalUniqueTraceId).build()
 
-    val amount = (((args["amount"] as Double) * 100).toInt()).toLong()
+    val amount = toMinorUnits(args["amount"])
     val enableTipping = args["enableTipping"] as? Boolean ?: true
     val enableInstalments = args["enableInstalments"] as? Boolean ?: false
 
-    // Configure tipping based on the enableTipping parameter
     val tippingConfiguration = if (enableTipping) {
       TippingConfiguration(
         ZettleReaderTippingStyle.Default,
@@ -226,14 +288,21 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
       amount = amount,
       tippingConfiguration = tippingConfiguration,
       enableInstallments = enableInstalments
-    ).charge(activity)
+    ).charge(host)
 
-    // Launch using the activity result launcher
-    paymentLauncher.launch(intent)
+    launcher.launch(intent)
   }
 
   private fun requestRefund(@NonNull args: Map<*, *>) {
     Log.d(tag, "requestRefund: $args")
+    val host = activity ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "No active activity"))
+      return
+    }
+    val launcher = refundLauncher ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "Refund launcher unavailable"))
+      return
+    }
 
     val paymentReferenceId = args["reference"] as String
     val refundReference = TransactionReference.Builder(UUID.randomUUID().toString())
@@ -241,7 +310,7 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
       .build()
 
     val refundAmount = if (args["refundAmount"] != null) {
-      (((args["refundAmount"] as Double) * 100).toInt()).toLong()
+      toMinorUnits(args["refundAmount"])
     } else {
       0L
     }
@@ -250,20 +319,35 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
       amount = refundAmount,
       paymentReferenceId = paymentReferenceId,
       refundReference = refundReference
-    ).refund(activity)
+    ).refund(host)
 
-    // Launch using the activity result launcher
-    refundLauncher.launch(intent)
+    launcher.launch(intent)
   }
 
   private fun showSettings() {
-    val intent = CardReaderAction.Settings.show(activity)
-    settingsLauncher.launch(intent)
+    val host = activity ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "No active activity"))
+      return
+    }
+    val launcher = settingsLauncher ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "Settings launcher unavailable"))
+      return
+    }
+    val intent = CardReaderAction.Settings.show(host)
+    launcher.launch(intent)
   }
 
   private fun showTippingSettings() {
-    val intent = CardReaderAction.TippingSettings().show(activity)
-    tippingSettingsLauncher.launch(intent)
+    val host = activity ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "No active activity"))
+      return
+    }
+    val launcher = tippingSettingsLauncher ?: run {
+      sendResult(false, mapOf("status" to "failed", "errors" to "Tipping settings launcher unavailable"))
+      return
+    }
+    val intent = CardReaderAction.TippingSettings().show(host)
+    launcher.launch(intent)
   }
 
   private fun retrieveTransaction(@NonNull args: Map<*, *>) {
@@ -281,7 +365,6 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
             "status" to "completed",
             "amount" to payload.amount,
             "referenceId" to payload.referenceId
-            // Add other fields you need from the payload
           ))
         }
         is ZettleResult.Cancelled -> {
@@ -303,7 +386,6 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
         val payment: CardPaymentResult.Completed = CardReaderAction.fromPaymentResult(result)
         val payload = payment.payload
 
-        // Create a map with all possible fields
         val resultMap = mutableMapOf<String, Any?>(
           "status" to "completed",
           "amount" to (payload.amount / 100.0),
@@ -315,7 +397,6 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
           "reference" to payload.reference?.id
         )
 
-        // Add all optional fields that might have changed in the SDK
         payload.transactionId?.let { resultMap["transactionId"] = it }
         payload.tsi?.let { resultMap["tsi"] = it }
         payload.tvr?.let { resultMap["tvr"] = it }
@@ -357,11 +438,10 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
 
         sendResult(true, mapOf(
           "status" to "completed",
-          "originalAmount" to (payload.originalAmount / 100.0), // Convert cents back to dollars
-          "refundedAmount" to (payload.refundedAmount / 100.0), // Convert cents back to dollars
+          "originalAmount" to (payload.originalAmount / 100.0),
+          "refundedAmount" to (payload.refundedAmount / 100.0),
           "cardType" to payload.cardType,
-          "maskedPan" to payload.maskedPan,
-          // Add other fields as needed
+          "maskedPan" to payload.maskedPan
         ))
       }
       is ZettleResult.Cancelled -> {
@@ -382,25 +462,25 @@ class ZettlePlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
     }
   }
 
-  // Helper method to send results back to Flutter
   private fun sendResult(status: Boolean, message: Map<String, Any?>) {
-    val operation = pendingOperation
-    if (operation != null) {
-      pendingOperation = null
-      operation.result.success(mapOf(
-        "status" to status,
-        "message" to message,
-        "methodName" to operation.methodName
-      ))
-      Log.d(tag, "Result sent for ${operation.methodName}: $status")
-    } else {
-      Log.e(tag, "No pending operation to send result to")
+    val dispatch: () -> Unit = {
+      val operation = pendingOperation
+      if (operation != null) {
+        pendingOperation = null
+        operation.result.success(mapOf(
+          "status" to status,
+          "message" to message,
+          "methodName" to operation.methodName
+        ))
+        Log.d(tag, "Result sent for ${operation.methodName}: $status")
+      } else {
+        Log.e(tag, "No pending operation to send result to")
+      }
     }
-  }
-
-  // Helper extension function to handle Parcelable extras in a version-compatible way
-  inline fun <reified T : android.os.Parcelable> Intent.parcelableExtra(key: String): T? = when {
-    Build.VERSION.SDK_INT >= 33 -> @Suppress("DEPRECATION") getParcelableExtra(key) as? T
-    else -> @Suppress("DEPRECATION") getParcelableExtra(key) as? T
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      dispatch()
+    } else {
+      mainHandler.post(dispatch)
+    }
   }
 }

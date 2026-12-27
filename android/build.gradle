@@ -1,7 +1,7 @@
 group 'com.ovatu.zettle'
 version '1.0-SNAPSHOT'
 
-ext.sdk_version = '2.52.1'
+ext.sdk_version = '2.66.3'
 
 rootProject.allprojects {
     repositories {
@@ -39,8 +39,10 @@ android {
         minSdk 23
     }
 
-    packagingOptions {
-        exclude 'META-INF/*.kotlin_module'
+    packaging {
+        resources {
+            excludes += 'META-INF/*.kotlin_module'
+        }
     }
 }
 
@@ -54,14 +56,6 @@ dependencies {
     // Core always needed
     implementation "com.zettle.sdk:core:$sdk_version"
 
-    // For Card Reader Payments
+    // For Card Reader Payments (only feature registered by ZettlePlugin)
     implementation "com.zettle.sdk.feature.cardreader:ui:$sdk_version"
-
-    // For QRC Payments, choose PayPal or Venmo depending on the Market.
-    implementation "com.zettle.sdk.feature.qrc:core:$sdk_version"
-    implementation "com.zettle.sdk.feature.qrc:paypal-ui:$sdk_version"
-    implementation "com.zettle.sdk.feature.qrc:venmo-ui:$sdk_version"
-
-    // For Manual card entry Payments.
-    implementation "com.zettle.sdk.feature.manualcardentry:ui:$sdk_version"
 }
